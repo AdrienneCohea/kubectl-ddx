@@ -1,17 +1,21 @@
 # `kubectl-ddx`
 
-**Differential diagnosis (`DDx`) for unhealthy Kubernetes workloads.**
+## 🩺 Differential Diagnosis for Unhealthy Kubernetes Workloads
 
-`kubectl ddx` walks the ownership chain of a `Deployment`, `ReplicaSet`, or `Pod` and surfaces deterministic root-cause evidence in one shot—so you don't have to bounce between `kubectl get`, `kubectl describe`, `kubectl get events`, and `kubectl logs --previous`.
+### Features
+
+- **Deterministic Root-Cause Evidence**: Gathers `Deployment`, `ReplicaSet`, and `Pod` information for you.
+- **Build Differentials**: Creates a list of most likely causes of failure.
+- **No-AI Support**: Outputs the findings and the differential without depending on an LLM.
+- **Optional LLM Handoff**: Pass on salient details to the LLM of your choice.
 
 ## What It Diagnoses
 
-- **`ReplicaSet` `FailedCreate` (0 pods created):** Classifies unreachable or rejecting admission webhooks, `ValidatingAdmissionPolicy` denials, Pod Security Admission (`PodSecurity`) violations, `ResourceQuota` exhaustion, `LimitRange` bounds, and missing `ServiceAccount` / `PriorityClass` references.
-- **Scheduling blocks (`PodScheduled=False`):** Surfaces node taint/toleration, affinity, and insufficient resource constraints alongside relevant scheduler events.
-- **Container startup & image failures:** Extracts volume mount, CNI sandbox, init-container blocks, and image pull error details (`ImagePullBackOff`, `ErrImagePull`, `InvalidImageName`).
 - **Crash loops, OOMKills vs. probe kills, & signals:** Distinguishes liveness/startup probe `SIGKILL`/`SIGTERM` restarts from genuine `OOMKilled` (exit `137`) terminations, calculates runtime-before-OOM heuristics (startup spike vs. gradual leak), prints container resource requests/limits, flags `SIGSEGV` (`139`), and tails crashing container logs.
 - **Running-but-unready & pod disruptions:** Highlights failing readiness probes (`Ready=False`), `Evicted` pods, `NodeLost` / `Unknown` states, and `DisruptionTarget` conditions.
-- **Optional BYO-LLM handoff:** Render a self-contained diagnostic prompt (`--prompt`) or pipe it straight into your preferred local CLI (`claude`, `agy`, `copilot`, `llm`, etc.) via `--ask` or `config.toml`.
+- **Scheduling blocks (`PodScheduled=False`):** Surfaces node taint/toleration, affinity, and insufficient resource constraints alongside relevant scheduler events.
+- **Container startup & image failures:** Extracts volume mount, CNI sandbox, init-container blocks, and image pull error details (`ImagePullBackOff`, `ErrImagePull`, `InvalidImageName`).
+- **`ReplicaSet` `FailedCreate` (0 pods created):** Classifies unreachable or rejecting admission webhooks, `ValidatingAdmissionPolicy` denials, Pod Security Admission (`PodSecurity`) violations, `ResourceQuota` exhaustion, `LimitRange` bounds, and missing `ServiceAccount` / `PriorityClass` references.
 
 ## Installation
 
