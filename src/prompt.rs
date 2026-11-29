@@ -1,0 +1,165 @@
+use crate::cli::Target;
+use crate::diagnose::{Finding, Severity};
+use anyhow::{Context, Result, bail};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+/// Render a structured, self-contained prompt from deterministic findings.
+pub fn build_prompt(target: &Target, namespace: &str, findings: &[Finding]) -> String {
+    let mut out = String::new();
+    out.push_str("You are helping debug an unhealthy Kubernetes workload.\n\n");
+    out.push_str(&format!("Target: {}/{}\n", target.kind, target.name));
+    out.push_str(&format!("Namespace: {namespace}\n\n"));
+    out.push_str("Deterministic findings:\n");
+
+    for f in findings {
+        let sev = match f.severity {
+            Severity::Ok => "OK",
+            Severity::Info => "INFO",
+            Severity::Warn => "WARN",
+            Severity::Error => "FAIL",
+        };
+        out.push_str(&format!("- [{sev}] {} — {}\n", f.subject, f.summary));
+        for d in &f.details {
+            out.push_str(&format!("  {d}\n"));
+        }
+    }
+
+    let theories = infer_theories(findings);
+    if !theories.is_empty() {
+        out.push_str("\nLikely theories to check:\n");
+        for theory in theories {
+            out.push_str(&format!("- {theory}\n"));
+        }
+    }
+
+    out.push_str(
+        "\nBe concise: state the root cause in 2–3 sentences and list only the concrete next steps. Be mindful to avoid complicated words, concepts, or low-level jargon.\n",
+    );
+    out
+}
+
+fn infer_theories(findings: &[Finding]) -> Vec<&'static str> {
+    let mut theories = Vec::new();
+    let mut has_segfault = false;
+    let mut has_oom = false;
+    let mut has_short_oom = false;
+    let mut has_long_oom = false;
+
+    for f in findings {
+        let hay = format!("{} {}", f.summary, f.details.join(" "));
+        if hay.contains("139") || hay.contains("SIGSEGV") || hay.contains("Segmentation fault") {
+            has_segfault = true;
+        }
+        if hay.contains("137") || hay.contains("OOMKilled") {
+            has_oom = true;
+            if hay.contains("short-lived") {
+                has_short_oom = true;
+            }
+            if hay.contains("long-lived") {
+                has_long_oom = true;
+            }
+        }
+    }
+
+    if has_segfault {
+        theories.push(
+            "Multi-stage Docker build libc mismatch (e.g. binary compiled on glibc/Debian copied into Alpine/musl, or vice versa), or native FFI ABI mismatch.",
+        );
+    }
+    if has_oom {
+        if has_short_oom && !has_long_oom {
+            theories.push(
+                "Short-lived OOM (<2m): likely memory-intensive startup cost, large initial allocation, or memory limit set too low for baseline usage.",
+            );
+        } else if has_long_oom && !has_short_oom {
+            theories.push(
+                "Long-lived OOM (>=10m): likely a memory leak, unbounded cache/queue growth, or memory growing with traffic over time.",
+            );
+        } else {
+            theories.extend([
+                "Container memory limit is too low.",
+                "Application may have a memory leak.",
+            ]);
+        }
+    }
+    theories
+}
+
+/// Execute a user-configured LLM CLI command, passing the prompt either via
+/// `{prompt}` argument placeholder or via stdin.
+pub fn run_llm_command(cmd_template: &str, prompt: &str) -> Result<()> {
+    if is_llm_disabled() {
+        bail!("LLM handoff is disabled via KWHY_DISABLE_LLM");
+    }
+
+    let parts: Vec<&str> = cmd_template.split_whitespace().collect();
+    let (program, args) = parts.split_first().context("LLM command cannot be empty")?;
+
+    let uses_placeholder = args.iter().any(|a| a.contains("{prompt}"));
+    let mut cmd = Command::new(program);
+    for arg in args {
+        if arg.contains("{prompt}") {
+            cmd.arg(arg.replace("{prompt}", prompt));
+        } else {
+            cmd.arg(arg);
+        }
+    }
+
+    if uses_placeholder {
+        cmd.stdin(Stdio::null());
+    } else {
+        cmd.stdin(Stdio::piped());
+    }
+    cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit());
+
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("failed to start LLM command '{program}'"))?;
+
+    if !uses_placeholder && let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(prompt.as_bytes())
+            .context("failed to write prompt to LLM command stdin")?;
+    }
+
+    let status = child
+        .wait()
+        .with_context(|| format!("failed while waiting for '{program}'"))?;
+    if !status.success() {
+        bail!("LLM command '{program}' exited with {status}");
+    }
+    Ok(())
+}
+
+fn is_llm_disabled() -> bool {
+    std::env::var("KWHY_DISABLE_LLM")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::TargetKind;
+
+    #[test]
+    fn builds_prompt_with_segfault_theory() {
+        let target = Target {
+            kind: TargetKind::Deployment,
+            name: "billing".into(),
+        };
+        let findings = vec![Finding {
+            severity: Severity::Error,
+            subject: "pod/billing-abc (container 'app')".into(),
+            summary: "Terminated: exit code 139 [Error] (SIGSEGV — segmentation fault)".into(),
+            details: vec!["  | Segmentation fault (core dumped)".into()],
+        }];
+
+        let prompt = build_prompt(&target, "prod", &findings);
+        assert!(prompt.contains("Target: deployment/billing"));
+        assert!(prompt.contains("Namespace: prod"));
+        assert!(prompt.contains("exit code 139"));
+        assert!(prompt.contains("Alpine/musl"));
+    }
+}

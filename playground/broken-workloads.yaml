@@ -1,0 +1,207 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: why-playground
+---
+# 1. CrashLoopBackOff (exit code 1 + stderr logs)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crashloop
+  namespace: why-playground
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: crashloop
+  template:
+    metadata:
+      labels:
+        app: crashloop
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "echo 'FATAL: missing config file /etc/app/config.yaml' >&2; exit 1"]
+---
+# 2. OOMKilled (exit code 137)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oom-137
+  namespace: why-playground
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: oom-137
+  template:
+    metadata:
+      labels:
+        app: oom-137
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "echo 'allocating memory...' >&2; x=$(head -c 32m /dev/zero | tr '\\0' 'a'); sleep 10"]
+          resources:
+            requests:
+              memory: "8Mi"
+            limits:
+              memory: "16Mi"
+---
+# 3. Running but Ready=False (readiness probe failing)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unready
+  namespace: why-playground
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: unready
+  template:
+    metadata:
+      labels:
+        app: unready
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "sleep 3600"]
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 1
+            periodSeconds: 5
+---
+# 4. Unschedulable Pod (PodScheduled=False)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unschedulable
+  namespace: why-playground
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: unschedulable
+  template:
+    metadata:
+      labels:
+        app: unschedulable
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "sleep 3600"]
+          resources:
+            requests:
+              cpu: "999"
+---
+# 5. No pods at all: Deployment scaled to 0
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scaled-zero
+  namespace: why-playground
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: scaled-zero
+  template:
+    metadata:
+      labels:
+        app: scaled-zero
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "sleep 3600"]
+---
+# 6. No pods at all: ReplicaSet FailedCreate via broken ValidatingWebhookConfiguration
+# Scoped strictly to pods with label `why-webhook-trap: "true"` so nothing else is affected.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: why-playground-broken-webhook
+webhooks:
+  - name: broken-pod-validator.why-playground.svc
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 2
+    objectSelector:
+      matchLabels:
+        why-webhook-trap: "true"
+    rules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+    clientConfig:
+      service:
+        name: nonexistent-webhook
+        namespace: why-playground
+        port: 443
+        path: /validate
+      caBundle: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: failed-create-webhook
+  namespace: why-playground
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: failed-create-webhook
+  template:
+    metadata:
+      labels:
+        app: failed-create-webhook
+        why-webhook-trap: "true"
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "sleep 3600"]
+---
+# 7. No pods at all: ReplicaSet FailedCreate via ResourceQuota
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: why-playground-quota
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: zero-pods-quota
+  namespace: why-playground-quota
+spec:
+  hard:
+    pods: "0"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: failed-create-quota
+  namespace: why-playground-quota
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: failed-create-quota
+  template:
+    metadata:
+      labels:
+        app: failed-create-quota
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "sleep 3600"]
