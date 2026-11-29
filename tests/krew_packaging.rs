@@ -189,3 +189,65 @@ fn package_script_normalizes_version_bundles_license_and_renders_manifest() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn windows_archive_skips_broken_python3_stub_and_uses_working_python() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = repo_root();
+    let script = root.join("scripts").join("package-krew.sh");
+
+    let tmp = std::env::temp_dir().join(format!("kubectl-ddx-win-stub-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let fake_bin_dir = tmp.join("bin");
+    let dist = tmp.join("dist");
+    fs::create_dir_all(&fake_bin_dir).unwrap();
+
+    // Simulate WindowsApps/python3.exe Store alias stub (exists on PATH, exits 9009 when invoked)
+    let broken_py3 = fake_bin_dir.join("python3");
+    fs::write(&broken_py3, b"#!/bin/sh\nexit 9009\n").unwrap();
+    fs::set_permissions(&broken_py3, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Provide working `python` pointing to real python3
+    let real_py3_out = Command::new("which")
+        .arg("python3")
+        .output()
+        .expect("which python3");
+    let real_py3 = String::from_utf8_lossy(&real_py3_out.stdout)
+        .trim()
+        .to_string();
+    std::os::unix::fs::symlink(&real_py3, fake_bin_dir.join("python")).unwrap();
+
+    let dummy_bin = tmp.join("dummy-bin.exe");
+    fs::write(&dummy_bin, b"MZ-dummy").unwrap();
+
+    let orig_path = std::env::var("PATH").unwrap_or_default();
+    let test_path = format!("{}:{orig_path}", fake_bin_dir.display());
+
+    let status = Command::new(&script)
+        .env("PATH", &test_path)
+        .args([
+            "archive",
+            "--version",
+            "v0.1.0",
+            "--os",
+            "windows",
+            "--arch",
+            "amd64",
+            "--bin",
+        ])
+        .arg(&dummy_bin)
+        .arg("--out-dir")
+        .arg(&dist)
+        .status()
+        .expect("failed to execute package-krew.sh");
+
+    assert!(
+        status.success(),
+        "expected package-krew.sh to skip broken python3 stub and succeed via python"
+    );
+    assert!(dist.join("kubectl-ddx-v0.1.0-windows-amd64.zip").exists());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+

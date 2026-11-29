@@ -65,6 +65,12 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
 
+      - name: Set up Python for Windows zip packaging
+        if: matrix.os == 'windows'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Package Krew archive
         shell: bash
         run: |

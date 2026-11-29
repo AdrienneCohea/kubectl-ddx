@@ -83,24 +83,35 @@ cmd_archive() {
   if [[ "$os" == "windows" ]]; then
     local archive_path="${abs_out_dir}/kubectl-ddx-${version}-${os}-${arch}.zip"
     cp "$bin_path" "${stage_dir}/kubectl-ddx.exe"
-    local py_bin=""
-    if command -v python3 >/dev/null 2>&1; then
-      py_bin="python3"
-    elif command -v python >/dev/null 2>&1; then
-      py_bin="python"
-    fi
+    local py_bin="" cand
+    for cand in python3 python; do
+      if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys, zipfile; sys.exit(0)" >/dev/null 2>&1; then
+        py_bin="$cand"
+        break
+      fi
+    done
     if [[ -n "$py_bin" ]]; then
-      "$py_bin" - "$archive_path" "${stage_dir}/kubectl-ddx.exe" "${stage_dir}/LICENSE" <<'PY'
-import os, sys, zipfile
-out_zip, exe_path, lic_path = sys.argv[1], sys.argv[2], sys.argv[3]
-with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-    zf.write(exe_path, arcname="kubectl-ddx.exe")
-    zf.write(lic_path, arcname="LICENSE")
+      (
+        cd "$stage_dir"
+        "$py_bin" - <<'PY'
+import zipfile
+with zipfile.ZipFile("out.zip", "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    zf.write("kubectl-ddx.exe", arcname="kubectl-ddx.exe")
+    zf.write("LICENSE", arcname="LICENSE")
 PY
+      )
+      mv "${stage_dir}/out.zip" "$archive_path"
+    elif command -v powershell.exe >/dev/null 2>&1; then
+      (
+        cd "$stage_dir"
+        powershell.exe -NoProfile -Command "Compress-Archive -Force -Path 'kubectl-ddx.exe','LICENSE' -DestinationPath 'out.zip'"
+      )
+      mv "${stage_dir}/out.zip" "$archive_path"
     elif command -v zip >/dev/null 2>&1; then
+      rm -f "$archive_path"
       (cd "$stage_dir" && zip -q "$archive_path" kubectl-ddx.exe LICENSE)
     else
-      echo "error: python3/python or zip is required to create .zip archives" >&2
+      echo "error: python3/python, powershell.exe, or zip is required to create .zip archives" >&2
       exit 1
     fi
     echo "$archive_path"
