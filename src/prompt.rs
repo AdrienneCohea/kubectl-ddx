@@ -42,6 +42,7 @@ pub fn build_prompt(target: &Target, namespace: &str, findings: &[Finding]) -> S
 fn infer_theories(findings: &[Finding]) -> Vec<&'static str> {
     let mut theories = Vec::new();
     let mut has_segfault = false;
+    let mut has_probe_kill = false;
     let mut has_oom = false;
     let mut has_short_oom = false;
     let mut has_long_oom = false;
@@ -51,7 +52,13 @@ fn infer_theories(findings: &[Finding]) -> Vec<&'static str> {
         if hay.contains("139") || hay.contains("SIGSEGV") || hay.contains("Segmentation fault") {
             has_segfault = true;
         }
-        if hay.contains("137") || hay.contains("OOMKilled") {
+        let is_probe_kill = hay.contains("liveness/startup probe")
+            || hay.contains("Liveness probe failed")
+            || hay.contains("Startup probe failed");
+        if is_probe_kill {
+            has_probe_kill = true;
+        }
+        if !is_probe_kill && (hay.contains("137") || hay.contains("OOMKilled")) {
             has_oom = true;
             if hay.contains("short-lived") {
                 has_short_oom = true;
@@ -65,6 +72,11 @@ fn infer_theories(findings: &[Finding]) -> Vec<&'static str> {
     if has_segfault {
         theories.push(
             "Multi-stage Docker build libc mismatch (e.g. binary compiled on glibc/Debian copied into Alpine/musl, or vice versa), or native FFI ABI mismatch.",
+        );
+    }
+    if has_probe_kill {
+        theories.push(
+            "Container was restarted by a failing liveness or startup probe (not an out-of-memory kill): verify the probe path/port, increase initialDelaySeconds or timeoutSeconds if startup is slow, or check for app deadlocks.",
         );
     }
     if has_oom {
@@ -161,5 +173,26 @@ mod tests {
         assert!(prompt.contains("Namespace: prod"));
         assert!(prompt.contains("exit code 139"));
         assert!(prompt.contains("Alpine/musl"));
+    }
+
+    #[test]
+    fn probe_kill_with_137_does_not_emit_oom_theory() {
+        let target = Target {
+            kind: TargetKind::Deployment,
+            name: "api".into(),
+        };
+        let findings = vec![Finding {
+            severity: Severity::Error,
+            subject: "pod/api-abc (container 'app')".into(),
+            summary: "Waiting [CrashLoopBackOff]".into(),
+            details: vec![
+                "Last termination: exit code 137 [Error] (SIGKILL — killed by failing liveness/startup probe after failing to stop on SIGTERM)".into(),
+                "Event [Warning/Unhealthy x3]: Liveness probe failed: HTTP probe failed with statuscode: 500".into(),
+            ],
+        }];
+
+        let prompt = build_prompt(&target, "prod", &findings);
+        assert!(prompt.contains("failing liveness or startup probe"));
+        assert!(!prompt.contains("memory limit is too low"));
     }
 }

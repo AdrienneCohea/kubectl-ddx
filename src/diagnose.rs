@@ -306,6 +306,16 @@ async fn inspect_pod(client: &Client, namespace: &str, pod: &Pod, tail: i64) -> 
     let phase = status.phase.as_deref().unwrap_or("Unknown");
     let mut events_cache: Option<Option<Vec<WarningEvent>>> = None;
 
+    // 0. Pod-level terminal/abnormal phase checks (Evicted, Preempted, NodeLost, Failed, Unknown)
+    if let Some(mut f) = check_pod_phase_failure(&pod_name, status) {
+        let events =
+            get_cached_events(client, namespace, pod_uid.as_deref(), &mut events_cache).await?;
+        for msg in format_events_for_condition(events, "PodPhase") {
+            f = f.with_detail(msg);
+        }
+        findings.push(f);
+    }
+
     // 1. Scheduling check (taints/tolerations, insufficient resources, etc.)
     if let Some(conditions) = status.conditions.as_ref() {
         for cond in conditions {
@@ -321,7 +331,7 @@ async fn inspect_pod(client: &Client, namespace: &str, pod: &Pod, tail: i64) -> 
                 );
                 let events =
                     get_cached_events(client, namespace, pod_uid.as_deref(), &mut events_cache).await?;
-                for msg in format_events_for_condition(events.as_deref(), "PodScheduled") {
+                for msg in format_events_for_condition(events, "PodScheduled") {
                     f = f.with_detail(msg);
                 }
                 findings.push(f);
@@ -331,15 +341,37 @@ async fn inspect_pod(client: &Client, namespace: &str, pod: &Pod, tail: i64) -> 
 
     // 2. Init containers & regular containers
     for cs in status.init_container_statuses.iter().flatten() {
-        if let Some(f) =
-            inspect_container_status(client, namespace, pod, &pod_name, cs, true, tail).await?
+        if let Some(f) = inspect_container_status(
+            client,
+            namespace,
+            pod,
+            &pod_name,
+            pod_uid.as_deref(),
+            status,
+            cs,
+            true,
+            tail,
+            &mut events_cache,
+        )
+        .await?
         {
             findings.push(f);
         }
     }
     for cs in status.container_statuses.iter().flatten() {
-        if let Some(f) =
-            inspect_container_status(client, namespace, pod, &pod_name, cs, false, tail).await?
+        if let Some(f) = inspect_container_status(
+            client,
+            namespace,
+            pod,
+            &pod_name,
+            pod_uid.as_deref(),
+            status,
+            cs,
+            false,
+            tail,
+            &mut events_cache,
+        )
+        .await?
         {
             findings.push(f);
         }
@@ -364,7 +396,7 @@ async fn inspect_pod(client: &Client, namespace: &str, pod: &Pod, tail: i64) -> 
                 );
                 let events =
                     get_cached_events(client, namespace, pod_uid.as_deref(), &mut events_cache).await?;
-                for msg in format_events_for_condition(events.as_deref(), "Ready") {
+                for msg in format_events_for_condition(events, "Ready") {
                     f = f.with_detail(msg);
                 }
                 findings.push(f);
@@ -373,24 +405,105 @@ async fn inspect_pod(client: &Client, namespace: &str, pod: &Pod, tail: i64) -> 
     }
 
     if findings.is_empty() {
-        findings.push(Finding::new(
-            Severity::Ok,
-            format!("pod/{pod_name}"),
-            format!("Pod is {phase} and Ready"),
-        ));
+        let fallback = match phase {
+            "Running" => Finding::new(
+                Severity::Ok,
+                format!("pod/{pod_name}"),
+                "Pod is Running and Ready",
+            ),
+            "Succeeded" => Finding::new(
+                Severity::Ok,
+                format!("pod/{pod_name}"),
+                "Pod Succeeded",
+            ),
+            "Pending" => Finding::new(
+                Severity::Warn,
+                format!("pod/{pod_name}"),
+                "Pod is Pending (no specific failure condition reported yet)",
+            ),
+            _ => Finding::new(
+                Severity::Error,
+                format!("pod/{pod_name}"),
+                format!("Pod is in {phase} phase"),
+            ),
+        };
+        findings.push(fallback);
     }
 
     Ok(findings)
 }
 
+fn check_pod_phase_failure(
+    pod_name: &str,
+    status: &k8s_openapi::api::core::v1::PodStatus,
+) -> Option<Finding> {
+    let phase = status.phase.as_deref().unwrap_or("Unknown");
+    let reason = status.reason.as_deref();
+    let message = status.message.as_deref().unwrap_or("");
+
+    if reason == Some("Evicted") {
+        let summary = if message.is_empty() {
+            "Pod was Evicted".to_string()
+        } else {
+            format!("Pod was Evicted: {message}")
+        };
+        return Some(Finding::new(Severity::Error, format!("pod/{pod_name}"), summary));
+    }
+
+    if phase == "Unknown" || reason == Some("NodeLost") {
+        let label = reason.unwrap_or("Unknown");
+        let summary = if message.is_empty() {
+            format!("Pod is in Unknown state [{label}]")
+        } else {
+            format!("Pod is in Unknown state [{label}]: {message}")
+        };
+        return Some(
+            Finding::new(Severity::Error, format!("pod/{pod_name}"), summary).with_detail(
+                "Hint: The node may have stopped reporting heartbeats or lost network connectivity.",
+            ),
+        );
+    }
+
+    if let Some(cond) = status
+        .conditions
+        .as_ref()
+        .and_then(|c| c.iter().find(|c| c.type_ == "DisruptionTarget" && c.status == "True"))
+    {
+        let cond_reason = cond.reason.as_deref().unwrap_or("Disrupted");
+        let cond_msg = cond.message.as_deref().unwrap_or(message);
+        let summary = if cond_msg.is_empty() {
+            format!("Pod disrupted [{cond_reason}]")
+        } else {
+            format!("Pod disrupted [{cond_reason}]: {cond_msg}")
+        };
+        return Some(Finding::new(Severity::Error, format!("pod/{pod_name}"), summary));
+    }
+
+    if phase == "Failed" {
+        let summary = match (reason, message.is_empty()) {
+            (Some(r), false) => format!("Pod Failed [{r}]: {message}"),
+            (Some(r), true) => format!("Pod Failed [{r}]"),
+            (None, false) => format!("Pod Failed: {message}"),
+            (None, true) => return None, // Let container-level termination details speak first; fallback handles empty containers.
+        };
+        return Some(Finding::new(Severity::Error, format!("pod/{pod_name}"), summary));
+    }
+
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn inspect_container_status(
     client: &Client,
     namespace: &str,
     pod: &Pod,
     pod_name: &str,
+    pod_uid: Option<&str>,
+    pod_status: &k8s_openapi::api::core::v1::PodStatus,
     cs: &ContainerStatus,
     is_init: bool,
     tail: i64,
+    events_cache: &mut Option<Option<Vec<WarningEvent>>>,
 ) -> Result<Option<Finding>> {
     let prefix = if is_init { "initContainer" } else { "container" };
     let subject = format!("pod/{pod_name} ({prefix} '{}')", cs.name);
@@ -401,15 +514,57 @@ async fn inspect_container_status(
 
     if let Some(w) = waiting {
         let reason = w.reason.as_deref().unwrap_or("Waiting");
-        let mut f = Finding::new(
-            Severity::Error,
-            subject,
-            format!("Waiting [{reason}]: {}", w.message.as_deref().unwrap_or("")),
-        );
+        let msg = w.message.as_deref().unwrap_or("");
+        let summary = if msg.is_empty() {
+            format!("Waiting [{reason}]")
+        } else {
+            format!("Waiting [{reason}]: {msg}")
+        };
+        let mut f = Finding::new(Severity::Error, subject, summary);
+
+        if matches!(reason, "ContainerCreating" | "PodInitializing") {
+            if reason == "PodInitializing" {
+                for init_cs in pod_status.init_container_statuses.iter().flatten() {
+                    if init_cs
+                        .state
+                        .as_ref()
+                        .and_then(|s| s.running.as_ref())
+                        .is_some()
+                    {
+                        f = f.with_detail(format!(
+                            "Blocked by currently running initContainer '{}'",
+                            init_cs.name
+                        ));
+                    }
+                }
+            }
+            let events = get_cached_events(client, namespace, pod_uid, events_cache).await?;
+            for line in events_for_container_creating(events) {
+                f = f.with_detail(line);
+            }
+        } else if matches!(
+            reason,
+            "ImagePullBackOff" | "ErrImagePull" | "InvalidImageName" | "ImageInspectError"
+        ) {
+            let events = get_cached_events(client, namespace, pod_uid, events_cache).await?;
+            for line in events_for_image_pull(events, &cs.name) {
+                f = f.with_detail(line);
+            }
+        }
 
         if let Some(prev) = cs.last_state.as_ref().and_then(|s| s.terminated.as_ref()) {
-            f = f.with_detail(format_terminated_summary("Last termination", prev));
-            f = append_oom_context(f, pod, &cs.name, is_init, prev);
+            let events = get_cached_events(client, namespace, pod_uid, events_cache).await?;
+            let probe_kills = probe_kill_events(events, &cs.name);
+            let probe_killed = !probe_kills.is_empty() && prev.reason.as_deref() != Some("OOMKilled");
+
+            f = f.with_detail(format_terminated_summary("Last termination", prev, probe_killed));
+            if probe_killed {
+                for line in probe_kills {
+                    f = f.with_detail(line);
+                }
+            } else {
+                f = append_oom_context(f, pod, &cs.name, is_init, prev);
+            }
             if let Some(logs) =
                 fetch_logs_preferring(client, namespace, pod_name, &cs.name, tail, true).await
             {
@@ -425,12 +580,22 @@ async fn inspect_container_status(
     if let Some(t) = terminated
         && t.exit_code != 0
     {
+        let events = get_cached_events(client, namespace, pod_uid, events_cache).await?;
+        let probe_kills = probe_kill_events(events, &cs.name);
+        let probe_killed = !probe_kills.is_empty() && t.reason.as_deref() != Some("OOMKilled");
+
         let mut f = Finding::new(
             Severity::Error,
             subject,
-            format_terminated_summary("Terminated", t),
+            format_terminated_summary("Terminated", t, probe_killed),
         );
-        f = append_oom_context(f, pod, &cs.name, is_init, t);
+        if probe_killed {
+            for line in probe_kills {
+                f = f.with_detail(line);
+            }
+        } else {
+            f = append_oom_context(f, pod, &cs.name, is_init, t);
+        }
         if let Some(logs) =
             fetch_logs_preferring(client, namespace, pod_name, &cs.name, tail, false).await
         {
@@ -540,12 +705,17 @@ fn format_container_resources(pod: &Pod, container_name: &str, is_init: bool) ->
 fn format_terminated_summary(
     label: &str,
     t: &k8s_openapi::api::core::v1::ContainerStateTerminated,
+    probe_killed: bool,
 ) -> String {
     let reason = t.reason.as_deref().unwrap_or("Unknown");
-    let hint = match t.exit_code {
-        137 => " (SIGKILL / often OOMKilled — check memory limits)",
-        143 => " (SIGTERM — graceful shutdown / eviction)",
-        139 => " (SIGSEGV — segmentation fault)",
+    let hint = match (t.exit_code, probe_killed) {
+        (137, true) => {
+            " (SIGKILL — killed by failing liveness/startup probe after failing to stop on SIGTERM)"
+        }
+        (143, true) => " (SIGTERM — killed by failing liveness/startup probe)",
+        (137, false) => " (SIGKILL / often OOMKilled — check memory limits)",
+        (143, false) => " (SIGTERM — graceful shutdown / eviction)",
+        (139, _) => " (SIGSEGV — segmentation fault)",
         _ => "",
     };
     format!("{label}: exit code {} [{reason}]{hint}", t.exit_code)
@@ -618,7 +788,62 @@ fn format_events_for_condition(
         .filter(|ev| match condition_type {
             "PodScheduled" => is_scheduling_event_reason(&ev.reason),
             "Ready" => !is_scheduling_event_reason(&ev.reason),
+            "PodPhase" => !is_scheduling_event_reason(&ev.reason),
             _ => true,
+        })
+        .map(WarningEvent::format_line)
+        .collect()
+}
+
+fn events_for_container_creating(events: Option<&[WarningEvent]>) -> Vec<String> {
+    let Some(events) = events else {
+        return vec!["Events unavailable (RBAC 403 Forbidden)".to_string()];
+    };
+
+    events
+        .iter()
+        .filter(|ev| {
+            !is_scheduling_event_reason(&ev.reason)
+                && !matches!(ev.reason.as_str(), "Unhealthy" | "BackOff")
+        })
+        .map(WarningEvent::format_line)
+        .collect()
+}
+
+fn events_for_image_pull(events: Option<&[WarningEvent]>, container_name: &str) -> Vec<String> {
+    let Some(events) = events else {
+        return vec!["Events unavailable (RBAC 403 Forbidden)".to_string()];
+    };
+
+    events
+        .iter()
+        .filter(|ev| {
+            ev.matches_container(container_name)
+                && (matches!(
+                    ev.reason.as_str(),
+                    "Failed" | "InspectFailed" | "ErrImagePull" | "FailedToRetrieveImagePullSecret"
+                ) || ev.message.to_ascii_lowercase().contains("pull image"))
+        })
+        .map(WarningEvent::format_line)
+        .collect()
+}
+
+fn probe_kill_events(events: Option<&[WarningEvent]>, container_name: &str) -> Vec<String> {
+    let Some(events) = events else {
+        return Vec::new();
+    };
+
+    events
+        .iter()
+        .filter(|ev| {
+            if !ev.matches_container(container_name) {
+                return false;
+            }
+            let msg = ev.message.to_ascii_lowercase();
+            (ev.reason == "Unhealthy"
+                && (msg.contains("liveness probe failed") || msg.contains("startup probe failed")))
+                || (ev.reason == "Killing"
+                    && (msg.contains("liveness probe") || msg.contains("startup probe")))
         })
         .map(WarningEvent::format_line)
         .collect()
@@ -630,6 +855,7 @@ struct WarningEvent {
     reason: String,
     message: String,
     count: i32,
+    field_path: Option<String>,
 }
 
 impl WarningEvent {
@@ -638,6 +864,13 @@ impl WarningEvent {
             "Event [{}/{} x{}]: {}",
             self.ev_type, self.reason, self.count, self.message
         )
+    }
+
+    fn matches_container(&self, container_name: &str) -> bool {
+        let Some(fp) = self.field_path.as_deref() else {
+            return true;
+        };
+        fp.contains(&format!("{{{container_name}}}"))
     }
 }
 
@@ -679,6 +912,7 @@ async fn fetch_warning_events(
             reason: ev.reason.as_deref().unwrap_or("Event").to_string(),
             message: ev.message.as_deref().unwrap_or("").to_string(),
             count: ev.count.unwrap_or(1),
+            field_path: ev.involved_object.field_path,
         });
     }
     Ok(Some(out))
@@ -709,12 +943,14 @@ mod tests {
                 reason: "FailedScheduling".into(),
                 message: "0/1 nodes are available: 1 node(s) had untolerated taint(s)".into(),
                 count: 1,
+                field_path: None,
             },
             WarningEvent {
                 ev_type: "Warning".into(),
                 reason: "Unhealthy".into(),
                 message: "Readiness probe failed: connection refused".into(),
                 count: 5,
+                field_path: Some("spec.containers{app}".into()),
             },
         ];
 
@@ -725,6 +961,120 @@ mod tests {
         let sched_filtered = format_events_for_condition(Some(&events), "PodScheduled");
         assert_eq!(sched_filtered.len(), 1);
         assert!(sched_filtered[0].contains("FailedScheduling"));
+    }
+
+    #[test]
+    fn detects_evicted_and_unknown_pod_phases() {
+        use k8s_openapi::api::core::v1::PodStatus;
+
+        let evicted = PodStatus {
+            phase: Some("Failed".into()),
+            reason: Some("Evicted".into()),
+            message: Some("The node was low on resource: ephemeral-storage.".into()),
+            ..Default::default()
+        };
+        let f = check_pod_phase_failure("api-1", &evicted).unwrap();
+        assert_eq!(f.severity, Severity::Error);
+        assert!(f.summary.contains("Evicted"));
+        assert!(f.summary.contains("ephemeral-storage"));
+
+        let lost = PodStatus {
+            phase: Some("Unknown".into()),
+            reason: Some("NodeLost".into()),
+            message: Some("Node ip-10-0-0-5 which was running pod api-1 is unresponsive".into()),
+            ..Default::default()
+        };
+        let f = check_pod_phase_failure("api-1", &lost).unwrap();
+        assert_eq!(f.severity, Severity::Error);
+        assert!(f.summary.contains("NodeLost"));
+    }
+
+    #[test]
+    fn extracts_mount_sandbox_and_image_pull_events() {
+        let events = vec![
+            WarningEvent {
+                ev_type: "Warning".into(),
+                reason: "FailedScheduling".into(),
+                message: "stale scheduling event".into(),
+                count: 1,
+                field_path: None,
+            },
+            WarningEvent {
+                ev_type: "Warning".into(),
+                reason: "FailedMount".into(),
+                message: "MountVolume.SetUp failed for volume \"cfg\": secret \"db-creds\" not found".into(),
+                count: 3,
+                field_path: None,
+            },
+            WarningEvent {
+                ev_type: "Warning".into(),
+                reason: "FailedCreatePodSandBox".into(),
+                message: "Failed to create pod sandbox: Network plugin not ready".into(),
+                count: 2,
+                field_path: None,
+            },
+            WarningEvent {
+                ev_type: "Warning".into(),
+                reason: "Failed".into(),
+                message: "Failed to pull image \"private/app:v1\": unauthorized".into(),
+                count: 4,
+                field_path: Some("spec.containers{app}".into()),
+            },
+            WarningEvent {
+                ev_type: "Warning".into(),
+                reason: "Failed".into(),
+                message: "Failed to pull image \"other/sidecar:v1\": not found".into(),
+                count: 1,
+                field_path: Some("spec.containers{sidecar}".into()),
+            },
+        ];
+
+        let creating = events_for_container_creating(Some(&events));
+        assert!(creating.iter().any(|e| e.contains("FailedMount")));
+        assert!(creating.iter().any(|e| e.contains("FailedCreatePodSandBox")));
+        assert!(!creating.iter().any(|e| e.contains("FailedScheduling")));
+
+        let pull = events_for_image_pull(Some(&events), "app");
+        assert_eq!(pull.len(), 1);
+        assert!(pull[0].contains("unauthorized"));
+    }
+
+    #[test]
+    fn distinguishes_liveness_probe_kill_from_oom() {
+        use k8s_openapi::api::core::v1::ContainerStateTerminated;
+
+        let events = vec![
+            WarningEvent {
+                ev_type: "Warning".into(),
+                reason: "Unhealthy".into(),
+                message: "Liveness probe failed: HTTP probe failed with statuscode: 500".into(),
+                count: 3,
+                field_path: Some("spec.containers{app}".into()),
+            },
+            WarningEvent {
+                ev_type: "Warning".into(),
+                reason: "Unhealthy".into(),
+                message: "Readiness probe failed: connection refused".into(),
+                count: 5,
+                field_path: Some("spec.containers{app}".into()),
+            },
+        ];
+
+        let kills = probe_kill_events(Some(&events), "app");
+        assert_eq!(kills.len(), 1);
+        assert!(kills[0].contains("Liveness probe failed"));
+
+        let other_container_kills = probe_kill_events(Some(&events), "sidecar");
+        assert!(other_container_kills.is_empty());
+
+        let term = ContainerStateTerminated {
+            exit_code: 137,
+            reason: Some("Error".into()),
+            ..Default::default()
+        };
+        let summary = format_terminated_summary("Last termination", &term, true);
+        assert!(summary.contains("liveness/startup probe"));
+        assert!(!summary.contains("OOMKilled"));
     }
 
     #[test]
