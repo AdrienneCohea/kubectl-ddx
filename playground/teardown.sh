@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CLUSTER_NAME="why-playground"
+CLUSTER_NAME="ddx-playground"
 
 if command -v kind >/dev/null 2>&1 && kind get clusters | grep -qx "$CLUSTER_NAME"; then
   kind delete cluster --name "$CLUSTER_NAME"

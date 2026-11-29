@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CLUSTER_NAME="why-playground"
+CLUSTER_NAME="ddx-playground"
 
 if ! command -v kind >/dev/null 2>&1; then
   echo "error: 'kind' is not installed or not on PATH" >&2
@@ -18,11 +18,13 @@ kubectl --context "kind-$CLUSTER_NAME" apply -f "$SCRIPT_DIR/broken-workloads.ya
 cat <<'EOF'
 
 Playground ready! Give pods ~10s to hit their failure states, then try:
-  cargo run -- deploy/crashloop -n why-playground
-  cargo run -- deploy/oom-137 -n why-playground
-  cargo run -- deploy/unready -n why-playground
-  cargo run -- deploy/unschedulable -n why-playground
-  cargo run -- deploy/scaled-zero -n why-playground
-  cargo run -- deploy/failed-create-webhook -n why-playground
-  cargo run -- deploy/failed-create-quota -n why-playground-quota
+  kubectl ddx deploy/crashloop -n ddx-playground
+  kubectl ddx deploy/oom-137 -n ddx-playground
+  kubectl ddx deploy/unready -n ddx-playground
+  kubectl ddx deploy/unschedulable -n ddx-playground
+  kubectl ddx deploy/scaled-zero -n ddx-playground
+  kubectl ddx deploy/failed-create-webhook -n ddx-playground
+  kubectl ddx deploy/failed-create-quota -n ddx-playground-quota
+
+(Or during development: `cargo run -- deploy/crashloop -n ddx-playground`)
 EOF

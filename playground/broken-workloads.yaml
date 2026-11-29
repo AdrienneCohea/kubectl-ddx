@@ -1,14 +1,14 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: why-playground
+  name: ddx-playground
 ---
 # 1. CrashLoopBackOff (exit code 1 + stderr logs)
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: crashloop
-  namespace: why-playground
+  namespace: ddx-playground
 spec:
   replicas: 1
   selector:
@@ -29,7 +29,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: oom-137
-  namespace: why-playground
+  namespace: ddx-playground
 spec:
   replicas: 1
   selector:
@@ -55,7 +55,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: unready
-  namespace: why-playground
+  namespace: ddx-playground
 spec:
   replicas: 1
   selector:
@@ -82,7 +82,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: unschedulable
-  namespace: why-playground
+  namespace: ddx-playground
 spec:
   replicas: 1
   selector:
@@ -106,7 +106,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: scaled-zero
-  namespace: why-playground
+  namespace: ddx-playground
 spec:
   replicas: 0
   selector:
@@ -123,20 +123,20 @@ spec:
           command: ["sh", "-c", "sleep 3600"]
 ---
 # 6. No pods at all: ReplicaSet FailedCreate via broken ValidatingWebhookConfiguration
-# Scoped strictly to pods with label `why-webhook-trap: "true"` so nothing else is affected.
+# Scoped strictly to pods with label `ddx-webhook-trap: "true"` so nothing else is affected.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:
-  name: why-playground-broken-webhook
+  name: ddx-playground-broken-webhook
 webhooks:
-  - name: broken-pod-validator.why-playground.svc
+  - name: broken-pod-validator.ddx-playground.svc
     admissionReviewVersions: ["v1"]
     sideEffects: None
     failurePolicy: Fail
     timeoutSeconds: 2
     objectSelector:
       matchLabels:
-        why-webhook-trap: "true"
+        ddx-webhook-trap: "true"
     rules:
       - apiGroups: [""]
         apiVersions: ["v1"]
@@ -145,7 +145,7 @@ webhooks:
     clientConfig:
       service:
         name: nonexistent-webhook
-        namespace: why-playground
+        namespace: ddx-playground
         port: 443
         path: /validate
       caBundle: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K
@@ -154,7 +154,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: failed-create-webhook
-  namespace: why-playground
+  namespace: ddx-playground
 spec:
   replicas: 1
   selector:
@@ -164,7 +164,7 @@ spec:
     metadata:
       labels:
         app: failed-create-webhook
-        why-webhook-trap: "true"
+        ddx-webhook-trap: "true"
     spec:
       containers:
         - name: app
@@ -175,13 +175,13 @@ spec:
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: why-playground-quota
+  name: ddx-playground-quota
 ---
 apiVersion: v1
 kind: ResourceQuota
 metadata:
   name: zero-pods-quota
-  namespace: why-playground-quota
+  namespace: ddx-playground-quota
 spec:
   hard:
     pods: "0"
@@ -190,7 +190,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: failed-create-quota
-  namespace: why-playground-quota
+  namespace: ddx-playground-quota
 spec:
   replicas: 1
   selector:
