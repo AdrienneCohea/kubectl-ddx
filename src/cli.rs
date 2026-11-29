@@ -76,16 +76,8 @@ pub struct Cli {
     #[arg(long, value_name = "PATH")]
     pub config: Option<PathBuf>,
 
-    /// Print a structured diagnostic prompt to stdout instead of running any LLM
-    #[arg(long)]
-    pub prompt: bool,
-
-    /// Optionally pass the diagnostic prompt to a local LLM CLI (e.g. "claude -p", "copilot -p", "agy -p").
-    /// Overrides any `[llm]` section in config.toml. Disabled when KDDX_DISABLE_LLM=1.
-    #[arg(long, value_name = "CMD", num_args = 0..=1, default_missing_value = "")]
-    pub ask: Option<String>,
-
-    /// Skip automatic LLM handoff even if `[llm]` is configured in config.toml
+    /// Skip automatic LLM handoff even if `[llm]` is configured in config.toml.
+    /// Can also be disabled globally by setting KDDX_DISABLE_LLM=1.
     #[arg(long)]
     pub no_llm: bool,
 }

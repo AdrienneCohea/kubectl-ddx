@@ -42,11 +42,8 @@ Ensure `~/.cargo/bin` (or `~/.krew/bin`) is on your `$PATH`, then verify with `k
 kubectl ddx deploy/my-api -n prod
 kubectl ddx pod my-api-7d9f8b-xyz -n prod --context prod-us-west
 
-# Emit a structured diagnostic prompt for an LLM without executing one
-kubectl ddx deploy/my-api --prompt
-
-# Hand off deterministic findings to a local LLM CLI for a concise summary
-kubectl ddx deploy/my-api --ask "claude -p"
+# Skip LLM handoff even if configured in config.toml
+kubectl ddx deploy/my-api --no-llm
 ```
 
 ### CLI Options
@@ -57,13 +54,11 @@ kubectl ddx deploy/my-api --ask "claude -p"
 | `--context <CTX>` | Kubeconfig context override |
 | `--tail <LINES>` | Previous/current log lines to include for crashing containers (default: `20`) |
 | `--config <PATH>` | Path to config file (defaults to `$XDG_CONFIG_HOME/kubectl-ddx/config.toml`) |
-| `--prompt` | Print the structured diagnostic prompt to `stdout` and exit |
-| `--ask [<CMD>]` | Pass the diagnostic prompt to `<CMD>` (falls back to `KDDX_LLM_CMD` or `[llm]` in `config.toml`) |
 | `--no-llm` | Skip automatic LLM handoff even when `[llm]` is enabled in `config.toml` |
 
 ## Configuration & Environment Variables
 
-Optional BYO-LLM defaults live in `$XDG_CONFIG_HOME/kubectl-ddx/config.toml` (or `~/.config/kubectl-ddx/config.toml` on Linux/macOS, `%APPDATA%\kubectl-ddx\config.toml` on Windows):
+Optional BYO-LLM integration is configured in `$XDG_CONFIG_HOME/kubectl-ddx/config.toml` (or `~/.config/kubectl-ddx/config.toml` on Linux/macOS, `%APPDATA%\kubectl-ddx\config.toml` on Windows):
 
 ```toml
 [llm]
@@ -75,7 +70,6 @@ model = "claude-sonnet-4-5"
 | Variable | Purpose |
 | :--- | :--- |
 | `KDDX_CONFIG` | Override path to `config.toml` |
-| `KDDX_LLM_CMD` | Default LLM command used when `--ask` is passed with no value |
 | `KDDX_DISABLE_LLM` | Set to `1`, `true`, or `yes` to hard-disable LLM execution |
 
 ## Local `kind` Playground
