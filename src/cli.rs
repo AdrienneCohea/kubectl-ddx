@@ -44,10 +44,10 @@ pub struct Target {
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "kubectl-why",
-    bin_name = "kubectl why",
+    name = "kubectl-ddx",
+    bin_name = "kubectl ddx",
     version,
-    about = "Deterministically diagnose why a Kubernetes pod, replicaset, or deployment is unhealthy"
+    about = "Differential diagnosis for unhealthy Kubernetes pods, replicasets, and deployments"
 )]
 pub struct Cli {
     /// Target workload in <kind>/<name> form (or <kind> followed by <name>)
@@ -72,7 +72,7 @@ pub struct Cli {
     #[arg(long, default_value_t = 20)]
     pub tail: i64,
 
-    /// Path to config file (defaults to $XDG_CONFIG_HOME/kubectl-why/config.toml)
+    /// Path to config file (defaults to $XDG_CONFIG_HOME/kubectl-ddx/config.toml)
     #[arg(long, value_name = "PATH")]
     pub config: Option<PathBuf>,
 
@@ -81,7 +81,7 @@ pub struct Cli {
     pub prompt: bool,
 
     /// Optionally pass the diagnostic prompt to a local LLM CLI (e.g. "claude -p", "copilot -p", "agy -p").
-    /// Overrides any `[llm]` section in config.toml. Disabled when KWHY_DISABLE_LLM=1.
+    /// Overrides any `[llm]` section in config.toml. Disabled when KDDX_DISABLE_LLM=1.
     #[arg(long, value_name = "CMD", num_args = 0..=1, default_missing_value = "")]
     pub ask: Option<String>,
 
@@ -142,7 +142,7 @@ mod tests {
         ];
 
         for (input, expected_kind, expected_name) in cases {
-            let cli = Cli::try_parse_from(["kubectl-why", input]).unwrap();
+            let cli = Cli::try_parse_from(["kubectl-ddx", input]).unwrap();
             let target = cli.target().unwrap();
             assert_eq!(target.kind, expected_kind);
             assert_eq!(target.name, expected_name);
@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn parses_space_separated_syntax() {
-        let cli = Cli::try_parse_from(["kubectl-why", "deploy", "api"]).unwrap();
+        let cli = Cli::try_parse_from(["kubectl-ddx", "deploy", "api"]).unwrap();
         let target = cli.target().unwrap();
         assert_eq!(target.kind, TargetKind::Deployment);
         assert_eq!(target.name, "api");
@@ -159,13 +159,24 @@ mod tests {
 
     #[test]
     fn rejects_invalid_kind_or_missing_name() {
-        let bad_kind = Cli::try_parse_from(["kubectl-why", "svc/api"]).unwrap();
+        let bad_kind = Cli::try_parse_from(["kubectl-ddx", "svc/api"]).unwrap();
         assert!(bad_kind.target().is_err());
 
-        let missing_slash = Cli::try_parse_from(["kubectl-why", "api"]).unwrap();
+        let missing_slash = Cli::try_parse_from(["kubectl-ddx", "api"]).unwrap();
         assert!(missing_slash.target().is_err());
 
-        let empty_name = Cli::try_parse_from(["kubectl-why", "pod/"]).unwrap();
+        let empty_name = Cli::try_parse_from(["kubectl-ddx", "pod/"]).unwrap();
         assert!(empty_name.target().is_err());
+    }
+
+    #[test]
+    fn help_renders_kubectl_ddx_and_no_legacy_names() {
+        use clap::CommandFactory;
+        let help = Cli::command().render_long_help().to_string();
+        assert!(help.contains("Usage: kubectl ddx"));
+        assert!(help.contains("kubectl-ddx/config.toml"));
+        assert!(help.contains("KDDX_DISABLE_LLM=1"));
+        assert!(!help.contains("kubectl-why"));
+        assert!(!help.contains("KWHY_"));
     }
 }

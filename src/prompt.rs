@@ -102,7 +102,7 @@ fn infer_theories(findings: &[Finding]) -> Vec<&'static str> {
 /// `{prompt}` argument placeholder or via stdin.
 pub fn run_llm_command(cmd_template: &str, prompt: &str) -> Result<()> {
     if is_llm_disabled() {
-        bail!("LLM handoff is disabled via KWHY_DISABLE_LLM");
+        bail!("LLM handoff is disabled via KDDX_DISABLE_LLM");
     }
 
     let parts: Vec<&str> = cmd_template.split_whitespace().collect();
@@ -144,10 +144,14 @@ pub fn run_llm_command(cmd_template: &str, prompt: &str) -> Result<()> {
     Ok(())
 }
 
-fn is_llm_disabled() -> bool {
-    std::env::var("KWHY_DISABLE_LLM")
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+pub(crate) fn parse_bool_env(val: Option<&str>) -> bool {
+    val.map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
         .unwrap_or(false)
+}
+
+fn is_llm_disabled() -> bool {
+    let val = std::env::var("KDDX_DISABLE_LLM").ok();
+    parse_bool_env(val.as_deref())
 }
 
 #[cfg(test)]
@@ -194,5 +198,14 @@ mod tests {
         let prompt = build_prompt(&target, "prod", &findings);
         assert!(prompt.contains("failing liveness or startup probe"));
         assert!(!prompt.contains("memory limit is too low"));
+    }
+
+    #[test]
+    fn parses_disable_llm_flag_values() {
+        assert!(parse_bool_env(Some("1")));
+        assert!(parse_bool_env(Some(" TRUE ")));
+        assert!(parse_bool_env(Some("yes")));
+        assert!(!parse_bool_env(Some("0")));
+        assert!(!parse_bool_env(None));
     }
 }

@@ -53,29 +53,44 @@ impl LlmConfig {
     }
 }
 
+pub(crate) fn resolve_default_config_path(
+    xdg: Option<&str>,
+    home: Option<&str>,
+    appdata: Option<&str>,
+) -> Option<PathBuf> {
+    if let Some(xdg) = xdg.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(xdg).join("kubectl-ddx").join("config.toml"));
+    }
+    if let Some(home) = home.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(
+            PathBuf::from(home)
+                .join(".config")
+                .join("kubectl-ddx")
+                .join("config.toml"),
+        );
+    }
+    if let Some(appdata) = appdata.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(
+            PathBuf::from(appdata)
+                .join("kubectl-ddx")
+                .join("config.toml"),
+        );
+    }
+    None
+}
+
 pub fn default_config_path() -> Option<PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
-        && !xdg.trim().is_empty()
-    {
-        return Some(PathBuf::from(xdg).join("kubectl-why").join("config.toml"));
-    }
-    let home = std::env::var("HOME").ok()?;
-    if home.trim().is_empty() {
-        return None;
-    }
-    Some(
-        PathBuf::from(home)
-            .join(".config")
-            .join("kubectl-why")
-            .join("config.toml"),
-    )
+    let xdg = std::env::var("XDG_CONFIG_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    let appdata = std::env::var("APPDATA").ok();
+    resolve_default_config_path(xdg.as_deref(), home.as_deref(), appdata.as_deref())
 }
 
 pub fn load_config(explicit_path: Option<&Path>) -> Result<Config> {
     if let Some(path) = explicit_path {
         return read_toml(path);
     }
-    if let Ok(env_path) = std::env::var("KWHY_CONFIG")
+    if let Ok(env_path) = std::env::var("KDDX_CONFIG")
         && !env_path.trim().is_empty()
     {
         return read_toml(Path::new(&env_path));
@@ -147,5 +162,22 @@ mod tests {
         )
         .unwrap();
         assert!(missing_var.llm.unwrap().render_command().is_err());
+    }
+
+    #[test]
+    fn resolves_config_path_across_xdg_home_and_appdata() {
+        assert_eq!(
+            resolve_default_config_path(Some("/xdg"), Some("/home/u"), Some("C:\\AppData")),
+            Some(PathBuf::from("/xdg/kubectl-ddx/config.toml"))
+        );
+        assert_eq!(
+            resolve_default_config_path(Some("  "), Some("/home/u"), Some("C:\\AppData")),
+            Some(PathBuf::from("/home/u/.config/kubectl-ddx/config.toml"))
+        );
+        assert_eq!(
+            resolve_default_config_path(Some(""), Some(" "), Some("/appdata")),
+            Some(PathBuf::from("/appdata").join("kubectl-ddx").join("config.toml"))
+        );
+        assert_eq!(resolve_default_config_path(None, None, Some("")), None);
     }
 }

@@ -56,14 +56,23 @@ fn resolve_llm_command(
     ask_flag: Option<&str>,
     cfg_llm: Option<&config::LlmConfig>,
 ) -> Result<Option<String>> {
+    let env_cmd = std::env::var("KDDX_LLM_CMD").ok();
+    resolve_llm_command_with_env(ask_flag, env_cmd.as_deref(), cfg_llm)
+}
+
+fn resolve_llm_command_with_env(
+    ask_flag: Option<&str>,
+    env_cmd: Option<&str>,
+    cfg_llm: Option<&config::LlmConfig>,
+) -> Result<Option<String>> {
     if let Some(flag_val) = ask_flag {
         if !flag_val.trim().is_empty() {
             return Ok(Some(flag_val.to_string()));
         }
-        if let Ok(val) = std::env::var("KWHY_LLM_CMD")
+        if let Some(val) = env_cmd
             && !val.trim().is_empty()
         {
-            return Ok(Some(val));
+            return Ok(Some(val.to_string()));
         }
         if let Some(llm) = cfg_llm
             && let Some(cmd) = llm.render_command()?
@@ -71,7 +80,7 @@ fn resolve_llm_command(
             return Ok(Some(cmd));
         }
         bail!(
-            "--ask requires a command (e.g. --ask \"agy -p\"), KWHY_LLM_CMD, or [llm] in config.toml"
+            "--ask requires a command (e.g. --ask \"agy -p\"), KDDX_LLM_CMD, or [llm] in config.toml"
         );
     }
 
@@ -100,4 +109,22 @@ async fn build_client(context: Option<&str>) -> Result<Client> {
     };
 
     Client::try_from(config).context("failed to initialize Kubernetes client")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_llm_command_mentions_kddx_llm_cmd_on_empty_ask() {
+        let err = resolve_llm_command_with_env(Some(""), None, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("KDDX_LLM_CMD"));
+        assert!(!err.contains("KWHY_"));
+        assert_eq!(
+            resolve_llm_command_with_env(Some(""), Some("claude -p"), None).unwrap(),
+            Some("claude -p".to_string())
+        );
+    }
 }

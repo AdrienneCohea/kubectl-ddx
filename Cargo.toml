@@ -1,7 +1,10 @@
 [package]
-name = "kubectl-why"
+name = "kubectl-ddx"
 version = "0.1.0"
 edition = "2024"
+description = "Differential diagnosis for unhealthy Kubernetes workloads"
+license = "MIT"
+repository = "https://github.com/AdrienneCohea/kubectl-ddx"
 
 [dependencies]
 anyhow = "1.0.105"
