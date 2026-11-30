@@ -24,6 +24,10 @@ async fn main() -> Result<()> {
     }
 
     let cli = Cli::parse();
+    if cli.install_completion {
+        complete::install_completion()?;
+        return Ok(());
+    }
     let target = cli.target()?;
     let cfg = config::load_config(cli.config.as_deref())?;
 

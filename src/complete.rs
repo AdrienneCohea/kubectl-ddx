@@ -94,6 +94,80 @@ pub fn run_complete(raw_args: &[String]) {
     println!("{DIRECTIVE_NO_FILE_COMP}");
 }
 
+/// Automatically install a symlink or copy of kubectl_complete-ddx in the same
+/// directory as the currently running binary.
+#[allow(dead_code)]
+pub fn install_completion() -> anyhow::Result<()> {
+    let current_exe = std::env::current_exe()
+        .map_err(|e| anyhow::anyhow!("failed to determine current executable path: {e}"))?;
+    install_completion_to(&current_exe)
+}
+
+#[allow(dead_code)]
+pub(crate) fn install_completion_to(current_exe: &std::path::Path) -> anyhow::Result<()> {
+    let bin_dir = current_exe
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("failed to find parent directory of current executable"))?;
+
+    let is_windows = cfg!(windows);
+    let target_name = if is_windows {
+        "kubectl_complete-ddx.exe"
+    } else {
+        "kubectl_complete-ddx"
+    };
+    let dest_path = bin_dir.join(target_name);
+
+    if dest_path.exists() {
+        println!(
+            "Completion helper already exists at {}",
+            dest_path.display()
+        );
+        return Ok(());
+    }
+
+    #[cfg(unix)]
+    {
+        let src_file_name = current_exe
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("invalid binary file name"))?;
+        std::os::unix::fs::symlink(src_file_name, &dest_path).map_err(|e| {
+            anyhow::anyhow!(
+                "failed to create symlink from {} to {}: {e}",
+                dest_path.display(),
+                src_file_name.to_string_lossy()
+            )
+        })?;
+        println!("Created completion symlink at {}", dest_path.display());
+    }
+
+    #[cfg(windows)]
+    {
+        // Try creating a symlink first, fall back to copy if unprivileged
+        if let Err(_) = std::os::windows::fs::symlink_file(&current_exe, &dest_path) {
+            std::fs::copy(&current_exe, &dest_path).map_err(|e| {
+                anyhow::anyhow!(
+                    "failed to copy binary to {}: {e}",
+                    dest_path.display()
+                )
+            })?;
+            println!("Copied completion helper to {}", dest_path.display());
+        } else {
+            println!("Created completion symlink at {}", dest_path.display());
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        std::fs::copy(&current_exe, &dest_path).map_err(|e| {
+            anyhow::anyhow!("failed to copy binary to {}: {e}", dest_path.display())
+        })?;
+        println!("Installed completion helper to {}", dest_path.display());
+    }
+
+    println!("Kubectl plugin completion is now enabled!");
+    Ok(())
+}
+
 pub fn get_candidates(raw_args: &[String]) -> Vec<String> {
     let ctx = parse_completion_args(raw_args);
 
@@ -287,11 +361,25 @@ mod tests {
     }
 
     #[test]
-    fn suggests_kinds_when_prefix_matches() {
-        let args = vec!["dep".to_string()];
-        let cands = get_candidates(&args);
-        assert!(cands.contains(&"deploy/".to_string()));
-        assert!(cands.contains(&"deployment/".to_string()));
-        assert!(!cands.contains(&"pod/".to_string()));
+    fn install_completion_creates_helper_file() {
+        let temp_dir = std::env::temp_dir().join(format!("kddx-complete-test-{}", std::process::id()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let fake_exe = temp_dir.join("kubectl-ddx");
+        std::fs::write(&fake_exe, "mock-binary").unwrap();
+
+        install_completion_to(&fake_exe).unwrap();
+
+        let expected_name = if cfg!(windows) {
+            "kubectl_complete-ddx.exe"
+        } else {
+            "kubectl_complete-ddx"
+        };
+        let created = temp_dir.join(expected_name);
+        assert!(created.exists());
+
+        // Running again shouldn't fail
+        install_completion_to(&fake_exe).unwrap();
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

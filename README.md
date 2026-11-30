@@ -41,16 +41,14 @@ Ensure `~/.cargo/bin` (or `~/.krew/bin`) is on your `$PATH`, then verify with `k
 
 `kubectl-ddx` supports native `kubectl` dynamic tab completion for resource types (`deploy/`, `pod/`, `rs/`), live pod/deployment names, namespaces (`-n`), contexts (`--context`), and flags.
 
-- **When installed via Cargo:** `cargo install` puts both `kubectl-ddx` and `kubectl_complete-ddx` into `~/.cargo/bin`. As long as `~/.cargo/bin` is in your `$PATH` and `kubectl` completion is active in your shell (`source <(kubectl completion bash)` or `zsh`), tab completion works immediately.
-- **When installed via Krew:** Create a symlink in your `~/.krew/bin`:
+- **Automatic Setup (Recommended):** Run:
   ```bash
-  # Linux / macOS:
-  ln -s ~/.krew/bin/kubectl-ddx ~/.krew/bin/kubectl_complete-ddx
-
-  # Windows (PowerShell):
-  New-Item -ItemType SymbolicLink -Path "$HOME\.krew\bin\kubectl_complete-ddx.exe" -Target "$HOME\.krew\bin\kubectl-ddx.exe"
+  kubectl ddx --install-completion
   ```
-  *(Because `kubectl-ddx` includes the built-in completion handler, symlinking it directly enables native tab completion!)*
+  This automatically detects where `kubectl-ddx` is installed (e.g. `~/.krew/bin/`, `~/.cargo/bin/`, or `/usr/local/bin/`) and sets up the companion `kubectl_complete-ddx` helper.
+- **When installed via Cargo:** `cargo install` automatically compiles and installs both `kubectl-ddx` and `kubectl_complete-ddx` into `~/.cargo/bin`.
+
+*(Make sure shell completion for `kubectl` itself is active in your `.bashrc` or `.zshrc`, e.g., `source <(kubectl completion bash)` or `source <(kubectl completion zsh)`).*
 
 ## Usage
 
@@ -72,6 +70,7 @@ kubectl ddx deploy/my-api --no-llm
 | `--tail <LINES>` | Previous/current log lines to include for crashing containers (default: `20`) |
 | `--config <PATH>` | Path to config file (defaults to `$XDG_CONFIG_HOME/kubectl-ddx/config.toml`) |
 | `--no-llm` | Skip automatic LLM handoff even when `[llm]` is enabled in `config.toml` |
+| `--install-completion` | Set up the `kubectl_complete-ddx` completion helper in the binary's directory |
 
 ## Configuration & Environment Variables
 

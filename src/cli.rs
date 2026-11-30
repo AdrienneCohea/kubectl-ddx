@@ -53,12 +53,16 @@ pub struct Cli {
     /// Target workload in <kind>/<name> form (or <kind> followed by <name>)
     ///
     /// Valid kinds: pod (po), replicaset (rs), deployment (deploy)
-    #[arg(value_name = "RESOURCE")]
-    pub resource: String,
+    #[arg(value_name = "RESOURCE", required_unless_present = "install_completion")]
+    pub resource: Option<String>,
 
     /// Optional resource name when passing <kind> <name> as separate arguments
     #[arg(value_name = "NAME")]
     pub name: Option<String>,
+
+    /// Install the kubectl_complete-ddx companion symlink into the current binary's directory
+    #[arg(long)]
+    pub install_completion: bool,
 
     /// Kubernetes namespace (defaults to current kubeconfig context namespace)
     #[arg(short, long)]
@@ -85,7 +89,11 @@ pub struct Cli {
 impl Cli {
     /// Parse the positional arguments into a normalized `Target`.
     pub fn target(&self) -> anyhow::Result<Target> {
-        match (&self.resource, &self.name) {
+        let res = self
+            .resource
+            .as_deref()
+            .context("a target workload (e.g. deploy/my-app) is required")?;
+        match (res, self.name.as_deref()) {
             (res, None) => {
                 let (kind_str, name) = res.split_once('/').with_context(|| {
                     format!(
@@ -109,7 +117,7 @@ impl Cli {
                 }
                 Ok(Target {
                     kind: kind_str.parse()?,
-                    name: name.clone(),
+                    name: name.to_string(),
                 })
             }
         }
