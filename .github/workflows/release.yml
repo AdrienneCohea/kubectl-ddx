@@ -128,12 +128,20 @@ jobs:
             dist/checksums.txt
           generate_release_notes: true
 
-      - name: Sync manifest to AdrienneCohea/krew-index
-        if: env.INDEX_SYNC_TOKEN != ''
+      - name: Sync manifest to AdrienneCohea/krew-index via Deploy Key
+        if: env.DEPLOY_KEY != ''
         env:
-          INDEX_SYNC_TOKEN: ${{ secrets.KREW_INDEX_SYNC_TOKEN }}
+          DEPLOY_KEY: ${{ secrets.KREW_INDEX_DEPLOY_KEY }}
         run: |
-          git clone "https://x-access-token:${INDEX_SYNC_TOKEN}@github.com/AdrienneCohea/krew-index.git" /tmp/krew-index
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          echo "${DEPLOY_KEY}" > ~/.ssh/krew_index_deploy_key
+          chmod 600 ~/.ssh/krew_index_deploy_key
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/krew_index_deploy_key -o IdentitiesOnly=yes" \
+            git clone git@github.com:AdrienneCohea/krew-index.git /tmp/krew-index
+
           mkdir -p /tmp/krew-index/plugins
           cp dist/ddx.yaml /tmp/krew-index/plugins/ddx.yaml
           cd /tmp/krew-index
@@ -141,8 +149,10 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add plugins/ddx.yaml
           if git commit -m "chore: bump ddx to ${GITHUB_REF_NAME}"; then
-            git push origin main
+            GIT_SSH_COMMAND="ssh -i ~/.ssh/krew_index_deploy_key -o IdentitiesOnly=yes" \
+              git push origin main
           fi
+          rm -f ~/.ssh/krew_index_deploy_key
 
   krew-release-bot:
     name: Submit update to upstream krew-index
