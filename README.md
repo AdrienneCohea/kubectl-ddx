@@ -81,24 +81,13 @@ model = "claude-sonnet-4-5"
 | `KDDX_CONFIG` | Override path to `config.toml` |
 | `KDDX_DISABLE_LLM` | Set to `1`, `true`, or `yes` to hard-disable LLM execution |
 
-## Local `kind` Playground
+## Problem Classes
 
-Spin up a local [kind](https://kind.sigs.k8s.io/) cluster populated with broken workloads (`crashloop`, `oom-137`, `unready`, `unschedulable`, `scaled-zero`, `failed-create-webhook`, and `failed-create-quota`):
+For an in-depth breakdown of failure categories diagnosed by `kubectl-ddx` (including probe vs. OOM heuristics, startup blocks, unready states, and `ReplicaSet` `FailedCreate` admission rejections), see [Problem Classes](docs/problem-classes.md).
 
-```bash
-./playground/setup.sh
-kubectl ddx deploy/crashloop -n ddx-playground
-kubectl ddx deploy/failed-create-webhook -n ddx-playground
-./playground/teardown.sh
-```
+## Testing
 
-## What It Diagnoses
-
-- **Crash loops, OOMKills vs. probe kills, & signals:** Distinguishes liveness/startup probe `SIGKILL`/`SIGTERM` restarts from genuine `OOMKilled` (exit `137`) terminations, calculates runtime-before-OOM heuristics (startup spike vs. gradual leak), prints container resource requests/limits, flags `SIGSEGV` (`139`), and tails crashing container logs.
-- **Running-but-unready & pod disruptions:** Highlights failing readiness probes (`Ready=False`), `Evicted` pods, `NodeLost` / `Unknown` states, and `DisruptionTarget` conditions.
-- **Scheduling blocks (`PodScheduled=False`):** Surfaces node taint/toleration, affinity, and insufficient resource constraints alongside relevant scheduler events.
-- **Container startup & image failures:** Extracts volume mount, CNI sandbox, init-container blocks, and image pull error details (`ImagePullBackOff`, `ErrImagePull`, `InvalidImageName`).
-- **`ReplicaSet` `FailedCreate` (0 pods created):** Classifies unreachable or rejecting admission webhooks, `ValidatingAdmissionPolicy` denials, Pod Security Admission (`PodSecurity`) violations, `ResourceQuota` exhaustion, `LimitRange` bounds, and missing `ServiceAccount` / `PriorityClass` references.
+For instructions on spinning up the local test playground with broken workloads on `kind`, see [TESTING.md](TESTING.md).
 
 ## License
 
