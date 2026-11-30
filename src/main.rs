@@ -1,4 +1,5 @@
 mod cli;
+mod complete;
 mod config;
 mod diagnose;
 mod failed_create;
@@ -12,6 +13,16 @@ use kube::{Client, Config};
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+
+    // Check if invoked as the kubectl completion plugin (`kubectl_complete-ddx`)
+    // or with the hidden completion flag (`__complete`)
+    if is_completion_invocation(&args) {
+        let comp_args = extract_completion_args(&args);
+        complete::run_complete(&comp_args);
+        return Ok(());
+    }
+
     let cli = Cli::parse();
     let target = cli.target()?;
     let cfg = config::load_config(cli.config.as_deref())?;
@@ -72,6 +83,32 @@ async fn build_client(context: Option<&str>) -> Result<Client> {
     };
 
     Client::try_from(config).context("failed to initialize Kubernetes client")
+}
+
+fn is_completion_invocation(args: &[String]) -> bool {
+    if let Some(arg0) = args.first() {
+        let path = std::path::Path::new(arg0);
+        if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
+            let lower = file_name.to_ascii_lowercase();
+            if lower == "kubectl_complete-ddx" || lower == "kubectl_complete-ddx.exe" {
+                return true;
+            }
+        }
+    }
+    if args.iter().skip(1).any(|a| a == "__complete") {
+        return true;
+    }
+    false
+}
+
+fn extract_completion_args(args: &[String]) -> Vec<String> {
+    if let Some(pos) = args.iter().position(|a| a == "__complete") {
+        return args[pos + 1..].to_vec();
+    }
+    if args.len() > 1 {
+        return args[1..].to_vec();
+    }
+    Vec::new()
 }
 
 #[cfg(test)]

@@ -33,7 +33,24 @@ kubectl krew install --manifest-url https://github.com/AdrienneCohea/kubectl-ddx
 cargo install --git https://github.com/AdrienneCohea/kubectl-ddx
 ```
 
+This installs both `kubectl-ddx` and the companion completion binary `kubectl_complete-ddx`.
+
 Ensure `~/.cargo/bin` (or `~/.krew/bin`) is on your `$PATH`, then verify with `kubectl plugin list` and `kubectl ddx --help`.
+
+### Shell Autocompletion
+
+`kubectl-ddx` supports native `kubectl` dynamic tab completion for resource types (`deploy/`, `pod/`, `rs/`), live pod/deployment names, namespaces (`-n`), contexts (`--context`), and flags.
+
+- **When installed via Cargo:** `cargo install` puts both `kubectl-ddx` and `kubectl_complete-ddx` into `~/.cargo/bin`. As long as `~/.cargo/bin` is in your `$PATH` and `kubectl` completion is active in your shell (`source <(kubectl completion bash)` or `zsh`), tab completion works immediately.
+- **When installed via Krew:** Create a symlink in your `~/.krew/bin`:
+  ```bash
+  # Linux / macOS:
+  ln -s ~/.krew/bin/kubectl-ddx ~/.krew/bin/kubectl_complete-ddx
+
+  # Windows (PowerShell):
+  New-Item -ItemType SymbolicLink -Path "$HOME\.krew\bin\kubectl_complete-ddx.exe" -Target "$HOME\.krew\bin\kubectl-ddx.exe"
+  ```
+  *(Because `kubectl-ddx` includes the built-in completion handler, symlinking it directly enables native tab completion!)*
 
 ## Usage
 

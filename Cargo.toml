@@ -6,6 +6,14 @@ description = "Differential diagnosis for unhealthy Kubernetes workloads"
 license = "MIT"
 repository = "https://github.com/AdrienneCohea/kubectl-ddx"
 
+[[bin]]
+name = "kubectl-ddx"
+path = "src/main.rs"
+
+[[bin]]
+name = "kubectl_complete-ddx"
+path = "src/bin/kubectl_complete_ddx.rs"
+
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
