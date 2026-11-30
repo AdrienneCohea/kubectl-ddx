@@ -65,6 +65,13 @@ Optional BYO-LLM integration is configured in `$XDG_CONFIG_HOME/kubectl-ddx/conf
 enabled = true
 command = "claude -p --model {model}"
 model = "claude-sonnet-4-5"
+
+# Optional customizations for the generated prompt:
+# [llm.prompt]
+# Part 1 (defaults to: "You are helping debug an unhealthy Kubernetes workload.")
+# preamble_file = "~/.config/kubectl-ddx/preamble.txt"
+# Part 4 (defaults to: "Be concise: state the root cause in 2–3 sentences and list only the concrete next steps. Be mindful to avoid complicated words, concepts, or low-level jargon.")
+# constraints_file = "~/.config/kubectl-ddx/constraints.txt"
 ```
 
 | Variable | Purpose |

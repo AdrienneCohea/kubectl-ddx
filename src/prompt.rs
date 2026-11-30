@@ -5,9 +5,16 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 /// Render a structured, self-contained prompt from deterministic findings.
-pub fn build_prompt(target: &Target, namespace: &str, findings: &[Finding]) -> String {
+pub fn build_prompt(
+    target: &Target,
+    namespace: &str,
+    findings: &[Finding],
+    preamble: &str,
+    constraints: &str,
+) -> String {
     let mut out = String::new();
-    out.push_str("You are helping debug an unhealthy Kubernetes workload.\n\n");
+    out.push_str(preamble);
+    out.push_str("\n\n");
     out.push_str(&format!("Target: {}/{}\n", target.kind, target.name));
     out.push_str(&format!("Namespace: {namespace}\n\n"));
     out.push_str("Deterministic findings:\n");
@@ -33,9 +40,9 @@ pub fn build_prompt(target: &Target, namespace: &str, findings: &[Finding]) -> S
         }
     }
 
-    out.push_str(
-        "\nBe concise: state the root cause in 2–3 sentences and list only the concrete next steps. Be mindful to avoid complicated words, concepts, or low-level jargon.\n",
-    );
+    out.push('\n');
+    out.push_str(constraints);
+    out.push('\n');
     out
 }
 
@@ -172,7 +179,13 @@ mod tests {
             details: vec!["  | Segmentation fault (core dumped)".into()],
         }];
 
-        let prompt = build_prompt(&target, "prod", &findings);
+        let prompt = build_prompt(
+            &target,
+            "prod",
+            &findings,
+            crate::config::DEFAULT_PROMPT_PREAMBLE,
+            crate::config::DEFAULT_PROMPT_CONSTRAINTS,
+        );
         assert!(prompt.contains("Target: deployment/billing"));
         assert!(prompt.contains("Namespace: prod"));
         assert!(prompt.contains("exit code 139"));
@@ -195,9 +208,33 @@ mod tests {
             ],
         }];
 
-        let prompt = build_prompt(&target, "prod", &findings);
+        let prompt = build_prompt(
+            &target,
+            "prod",
+            &findings,
+            crate::config::DEFAULT_PROMPT_PREAMBLE,
+            crate::config::DEFAULT_PROMPT_CONSTRAINTS,
+        );
         assert!(prompt.contains("failing liveness or startup probe"));
         assert!(!prompt.contains("memory limit is too low"));
+    }
+
+    #[test]
+    fn custom_preamble_and_constraints_are_rendered() {
+        let target = Target {
+            kind: TargetKind::Pod,
+            name: "test-pod".into(),
+        };
+        let findings = vec![];
+        let prompt = build_prompt(
+            &target,
+            "default",
+            &findings,
+            "CUSTOM PREAMBLE TEXT",
+            "CUSTOM CONSTRAINTS TEXT",
+        );
+        assert!(prompt.starts_with("CUSTOM PREAMBLE TEXT\n\n"));
+        assert!(prompt.ends_with("CUSTOM CONSTRAINTS TEXT\n"));
     }
 
     #[test]

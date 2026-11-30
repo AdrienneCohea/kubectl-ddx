@@ -2,6 +2,12 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+pub const DEFAULT_PROMPT_PREAMBLE: &str =
+    "You are helping debug an unhealthy Kubernetes workload.";
+
+pub const DEFAULT_PROMPT_CONSTRAINTS: &str =
+    "Be concise: state the root cause in 2–3 sentences and list only the concrete next steps. Be mindful to avoid complicated words, concepts, or low-level jargon.";
+
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Config {
     pub llm: Option<LlmConfig>,
@@ -17,9 +23,55 @@ pub struct LlmConfig {
     pub model: Option<String>,
     /// Reasoning effort substituted for `{effort}`.
     pub effort: Option<String>,
+    /// Optional customizations for the generated prompt (`[llm.prompt]`).
+    pub prompt: Option<PromptConfig>,
+}
+
+#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct PromptConfig {
+    /// Path to a file containing custom Part 1 preamble text for the prompt.
+    pub preamble_file: Option<PathBuf>,
+    /// Path to a file containing custom Part 4 constraints text for the prompt.
+    pub constraints_file: Option<PathBuf>,
+}
+
+impl PromptConfig {
+    pub fn preamble(&self) -> Result<String> {
+        if let Some(path) = &self.preamble_file {
+            let content = std::fs::read_to_string(path)
+                .with_context(|| format!("failed to read preamble_file '{}'", path.display()))?;
+            return Ok(content.trim().to_string());
+        }
+        Ok(DEFAULT_PROMPT_PREAMBLE.to_string())
+    }
+
+    pub fn constraints(&self) -> Result<String> {
+        if let Some(path) = &self.constraints_file {
+            let content = std::fs::read_to_string(path)
+                .with_context(|| format!("failed to read constraints_file '{}'", path.display()))?;
+            return Ok(content.trim().to_string());
+        }
+        Ok(DEFAULT_PROMPT_CONSTRAINTS.to_string())
+    }
 }
 
 impl LlmConfig {
+    pub fn preamble(&self) -> Result<String> {
+        if let Some(prompt) = &self.prompt {
+            prompt.preamble()
+        } else {
+            Ok(DEFAULT_PROMPT_PREAMBLE.to_string())
+        }
+    }
+
+    pub fn constraints(&self) -> Result<String> {
+        if let Some(prompt) = &self.prompt {
+            prompt.constraints()
+        } else {
+            Ok(DEFAULT_PROMPT_CONSTRAINTS.to_string())
+        }
+    }
+
     pub fn render_command(&self) -> Result<Option<String>> {
         if self.enabled == Some(false) {
             return Ok(None);
@@ -179,5 +231,40 @@ mod tests {
             Some(PathBuf::from("/appdata").join("kubectl-ddx").join("config.toml"))
         );
         assert_eq!(resolve_default_config_path(None, None, Some("")), None);
+    }
+
+    #[test]
+    fn custom_preamble_and_constraints_file_loading() {
+        let temp_dir = std::env::temp_dir().join(format!("kddx-test-{}", std::process::id()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let preamble_path = temp_dir.join("preamble.txt");
+        let constraints_path = temp_dir.join("constraints.txt");
+
+        std::fs::write(&preamble_path, "Custom Preamble From File\n").unwrap();
+        std::fs::write(&constraints_path, "Custom Constraints From File\n").unwrap();
+
+        let cfg: Config = toml::from_str(&format!(
+            r#"
+            [llm]
+            enabled = true
+
+            [llm.prompt]
+            preamble_file = "{}"
+            constraints_file = "{}"
+            "#,
+            preamble_path.display(),
+            constraints_path.display()
+        ))
+        .unwrap();
+
+        let llm = cfg.llm.unwrap();
+        assert_eq!(llm.preamble().unwrap(), "Custom Preamble From File");
+        assert_eq!(llm.constraints().unwrap(), "Custom Constraints From File");
+
+        let default_llm = LlmConfig::default();
+        assert_eq!(default_llm.preamble().unwrap(), DEFAULT_PROMPT_PREAMBLE);
+        assert_eq!(default_llm.constraints().unwrap(), DEFAULT_PROMPT_CONSTRAINTS);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

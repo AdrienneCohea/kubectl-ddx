@@ -32,7 +32,14 @@ async fn main() -> Result<()> {
     }
 
     if let Some(cmd) = resolve_llm_command(cfg.llm.as_ref())? {
-        let rendered = prompt::build_prompt(&target, &namespace, &findings);
+        let (preamble, constraints) = match &cfg.llm {
+            Some(llm) => (llm.preamble()?, llm.constraints()?),
+            None => (
+                config::DEFAULT_PROMPT_PREAMBLE.to_string(),
+                config::DEFAULT_PROMPT_CONSTRAINTS.to_string(),
+            ),
+        };
+        let rendered = prompt::build_prompt(&target, &namespace, &findings, &preamble, &constraints);
         println!();
         prompt::run_llm_command(&cmd, &rendered)?;
     }
@@ -78,6 +85,7 @@ mod tests {
             command: Some("claude -p".to_string()),
             model: None,
             effort: None,
+            ..Default::default()
         };
         assert_eq!(resolve_llm_command(Some(&disabled_cfg)).unwrap(), None);
 
@@ -86,6 +94,7 @@ mod tests {
             command: Some("claude -p --model {model}".to_string()),
             model: Some("claude-sonnet-4-5".to_string()),
             effort: None,
+            ..Default::default()
         };
         assert_eq!(
             resolve_llm_command(Some(&enabled_cfg)).unwrap(),
