@@ -128,8 +128,24 @@ jobs:
             dist/checksums.txt
           generate_release_notes: true
 
+      - name: Sync manifest to AdrienneCohea/krew-index
+        if: env.INDEX_SYNC_TOKEN != ''
+        env:
+          INDEX_SYNC_TOKEN: ${{ secrets.KREW_INDEX_SYNC_TOKEN }}
+        run: |
+          git clone "https://x-access-token:${INDEX_SYNC_TOKEN}@github.com/AdrienneCohea/krew-index.git" /tmp/krew-index
+          mkdir -p /tmp/krew-index/plugins
+          cp dist/ddx.yaml /tmp/krew-index/plugins/ddx.yaml
+          cd /tmp/krew-index
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add plugins/ddx.yaml
+          if git commit -m "chore: bump ddx to ${GITHUB_REF_NAME}"; then
+            git push origin main
+          fi
+
   krew-release-bot:
-    name: Submit update to krew-index
+    name: Submit update to upstream krew-index
     needs: publish
     # Gated until initial manual onboarding PR to kubernetes-sigs/krew-index is merged.
     # Set repository variable ENABLE_KREW_BOT=true in GitHub Settings -> Actions -> Variables to activate.

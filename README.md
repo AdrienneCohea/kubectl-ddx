@@ -19,12 +19,33 @@
 
 ## Installation
 
-### Via [Krew](https://krew.sigs.k8s.io/) (from GitHub Releases)
+### Via [Krew](https://krew.sigs.k8s.io/) (Custom Index)
 
-Prebuilt archives are published for `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64` alongside a ready-to-install `ddx.yaml` Krew manifest:
+Add the `acohea` Krew index to enable automatic discovery, installation, and upgrades:
+
+```bash
+# 1. Add the index (once)
+kubectl krew index add acohea https://github.com/AdrienneCohea/krew-index.git
+
+# 2. Install kubectl-ddx
+kubectl krew install acohea/ddx
+
+# 3. Enable shell autocompletion
+kubectl ddx --install-completion
+```
+
+To upgrade in the future, standard Krew upgrades work automatically:
+```bash
+kubectl krew upgrade
+```
+
+### Via Direct Manifest URL
+
+Prebuilt archives are published for `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64`:
 
 ```bash
 kubectl krew install --manifest-url https://github.com/AdrienneCohea/kubectl-ddx/releases/latest/download/ddx.yaml
+kubectl ddx --install-completion
 ```
 
 ### From Source (Cargo)
